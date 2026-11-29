@@ -160,7 +160,7 @@ One focused task per day.
 
 ### Phase 2: War Data (Days 5–9)
 - ✅ **Day 5:** `app/db.py` + `app/models.py`: `members`, `wars`, `war_participants`, `war_attacks`
-- ⬜ **Day 6:** `collector.py`: parse `/currentwar` and upsert the war through `preparation → inWar → warEnded`
+- ✅ **Day 6:** `collector.py`: parse `/currentwar` and upsert the war through `preparation → inWar → warEnded`
 - ⬜ **Day 7:** Idempotent attacks: re-polling mid-war never duplicates; finalize result and missed attacks at `warEnded`
 - ⬜ **Day 8:** `scheduler.py`: APScheduler runs the collector every `POLL_MINUTES` (≥ 5), with logging and error tolerance
 - ⬜ **Day 9:** Backfill past results from `/warlog` (summary only; it has no per-attack data)
