@@ -9,7 +9,7 @@ from typing import Any, Protocol
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app.models import Member, War, WarParticipant
+from app.models import Member, War, WarAttack, WarParticipant
 
 # Example: "20261123T183057.000Z"
 COC_TIME_FORMAT = "%Y%m%dT%H%M%S.%fZ"
@@ -73,6 +73,38 @@ def _ensure_member(session: Session, data: dict[str, Any], now: datetime) -> Mem
     return member
 
 
+def war_result(clan_stars: int, clan_destruction: float,
+               opponent_stars: int, opponent_destruction: float) -> str:
+    """Decide win/lose/tie the way the game does: stars first, then destruction %."""
+    ours, theirs = (clan_stars, clan_destruction), (opponent_stars, opponent_destruction)
+    if ours > theirs:          # tuples compare element by element
+        return "win"
+    if ours < theirs:
+        return "lose"
+    return "tie"
+
+
+def _upsert_attacks(session: Session, war: War, members: list[dict[str, Any]]) -> None:
+    """Store every attack by our members, keyed by its `order` within the war.
+
+    Each poll returns ALL attacks made so far, not just new ones, so anything
+    already stored is updated in place instead of inserted again.
+    """
+    existing = {a.order: a for a in war.attacks}
+    for m in members:
+        for a in m.get("attacks", []):            # no "attacks" key during preparation
+            attack = existing.get(a["order"])
+            if attack is None:
+                attack = WarAttack(war=war, order=a["order"])
+                session.add(attack)
+                existing[a["order"]] = attack
+            attack.attacker_tag = a["attackerTag"]
+            attack.defender_tag = a["defenderTag"]
+            attack.stars = a["stars"]
+            attack.destruction = a["destructionPercentage"]
+            attack.duration = a["duration"]
+
+
 def upsert_war(session: Session, data: dict[str, Any], now: datetime) -> War | None:
     """Create or update the war from a /currentwar payload. Returns None if not in war."""
     if data.get("state") not in WAR_STATES:
@@ -113,6 +145,16 @@ def upsert_war(session: Session, data: dict[str, Any], now: datetime) -> War | N
         participant.attacks_used = len(m.get("attacks", []))
         participant.attacks_allowed = war.attacks_per_member
 
+    _upsert_attacks(session, war, clan.get("members", []))
+
+    # The result is only final once the war is over; until then it stays None.
+    if war.state == "warEnded":
+        war.result = war_result(
+            war.clan_stars, war.clan_destruction, war.opponent_stars, war.opponent_destruction
+        )
+    else:
+        war.result = None
+
     return war
 
 
@@ -145,3 +187,8 @@ if __name__ == "__main__":
             print("Not in war right now.")
         else:
             print(f"{war}  {war.clan_stars}-{war.opponent_stars}  lineup: {len(war.participants)}")
+            print(f"Attacks stored: {len(war.attacks)}")
+            if war.state == "warEnded":
+                for p in war.participants:
+                    if p.missed_attacks:
+                        print(f"  missed {p.missed_attacks}: {p.member.name}")
