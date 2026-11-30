@@ -7,9 +7,9 @@ import pytest
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app.collector import collect, parse_coc_time, sync_members, upsert_war
+from app.collector import collect, parse_coc_time, sync_members, upsert_war, war_result
 from app.db import init_db, make_engine, make_session_factory
-from app.models import Member, War, WarParticipant
+from app.models import Member, War, WarAttack, WarParticipant
 
 NOW = datetime(2026, 11, 23, 12, 0)
 LATER = datetime(2026, 11, 23, 20, 0)
@@ -31,14 +31,24 @@ def clan_payload(*members: tuple[str, str, str]) -> dict[str, Any]:
     ]}
 
 
-def war_member(tag: str, name: str, pos: int, attacks: int = 0) -> dict[str, Any]:
+def attack(attacker: str, order: int, stars: int = 3) -> dict[str, Any]:
     return {
-        "tag": tag, "name": name, "townhallLevel": 15, "mapPosition": pos,
-        "attacks": [{"order": i} for i in range(attacks)],
+        "attackerTag": attacker, "defenderTag": f"#DEF{order}", "stars": stars,
+        "destructionPercentage": 100 if stars == 3 else 60, "order": order, "duration": 90,
     }
 
 
-def war_payload(state: str = "preparation", stars: int = 0, alice_attacks: int = 0) -> dict[str, Any]:
+def war_member(tag: str, name: str, pos: int, attacks: int = 0) -> dict[str, Any]:
+    # alice's attacks get orders 1, 2; bob's would get 11, 12 (unique per war, like the API)
+    return {
+        "tag": tag, "name": name, "townhallLevel": 15, "mapPosition": pos,
+        "attacks": [attack(tag, pos * 10 + i - 9) for i in range(attacks)],
+    }
+
+
+def war_payload(
+    state: str = "preparation", stars: int = 0, alice_attacks: int = 0, opponent_stars: int = 1,
+) -> dict[str, Any]:
     """A /currentwar payload: alice and bob vs #OPP."""
     return {
         "state": state, "teamSize": 2, "attacksPerMember": 2,
@@ -49,7 +59,9 @@ def war_payload(state: str = "preparation", stars: int = 0, alice_attacks: int =
             "tag": "#US", "stars": stars, "destructionPercentage": 50.0,
             "members": [war_member("#A", "alice", 1, alice_attacks), war_member("#B", "bob", 2)],
         },
-        "opponent": {"tag": "#OPP", "name": "ouwe NL", "stars": 1, "destructionPercentage": 30.0},
+        "opponent": {
+            "tag": "#OPP", "name": "ouwe NL", "stars": opponent_stars, "destructionPercentage": 30.0,
+        },
     }
 
 
@@ -139,3 +151,55 @@ def test_collect_runs_one_full_poll(session: Session) -> None:
     assert source.calls == [("clan", "#US"), ("war", "#US")]
     assert war is not None and war.state == "inWar"
     assert count(session, Member) == 2
+
+
+@pytest.mark.parametrize(("ours", "theirs", "expected"), [
+    ((20, 80.0), (18, 95.0), "win"),       # more stars wins, destruction ignored
+    ((18, 95.0), (20, 80.0), "lose"),
+    ((20, 90.5), (20, 88.0), "win"),       # same stars: higher destruction wins
+    ((20, 88.0), (20, 90.5), "lose"),
+    ((20, 90.0), (20, 90.0), "tie"),
+])
+def test_war_result(ours: tuple[int, float], theirs: tuple[int, float], expected: str) -> None:
+    assert war_result(*ours, *theirs) == expected
+
+
+def test_repolling_never_duplicates_attacks(session: Session) -> None:
+    sync_members(session, clan_payload(("#A", "alice", "member"), ("#B", "bob", "member")), NOW)
+    for alice_attacks in (1, 1, 2, 2):              # same attack seen again, then a new one
+        upsert_war(session, war_payload("inWar", alice_attacks=alice_attacks), LATER)
+        session.commit()
+
+    war = session.scalars(select(War)).one()
+    assert count(session, WarAttack) == 2
+    assert [a.order for a in war.attacks] == [1, 2]
+    assert all(a.attacker_tag == "#A" for a in war.attacks)
+
+
+def test_preparation_has_no_attacks(session: Session) -> None:
+    sync_members(session, clan_payload(("#A", "alice", "member"), ("#B", "bob", "member")), NOW)
+    payload = war_payload("preparation")
+    for m in payload["clan"]["members"]:
+        del m["attacks"]                            # the API omits the key before battle day
+    upsert_war(session, payload, NOW)
+    session.commit()
+    assert count(session, WarAttack) == 0
+
+
+def test_result_only_set_when_war_ends(session: Session) -> None:
+    sync_members(session, clan_payload(("#A", "alice", "member"), ("#B", "bob", "member")), NOW)
+    war = upsert_war(session, war_payload("inWar", stars=3, alice_attacks=1), LATER)
+    assert war.result is None                       # winning mid-war isn't a win yet
+
+    war = upsert_war(session, war_payload("warEnded", stars=6, alice_attacks=2), LATER)
+    session.commit()
+    assert war.result == "win"
+
+
+def test_missed_attacks_after_war_ends(session: Session) -> None:
+    sync_members(session, clan_payload(("#A", "alice", "member"), ("#B", "bob", "member")), NOW)
+    war = upsert_war(session, war_payload("warEnded", stars=3, alice_attacks=1), LATER)
+    session.commit()
+
+    missed = {p.member_tag: p.missed_attacks for p in war.participants}
+    assert missed == {"#A": 1, "#B": 2}             # alice used 1 of 2, bob none
