@@ -174,10 +174,19 @@ class CocClient:
         """Current war. Check 'state': notInWar, preparation, inWar, warEnded."""
         return self._get(f"/clans/{encode_tag(clan_tag)}/currentwar")
 
-    def get_war_log(self, clan_tag: str, limit: int | None = None) -> dict[str, Any]:
-        """Past war summaries ({'items': [...], 'paging': ...}). Needs a public war log."""
-        params = {"limit": limit} if limit else None
-        return self._get(f"/clans/{encode_tag(clan_tag)}/warlog", params=params)
+    def get_war_log(
+        self, clan_tag: str, limit: int | None = None, after: str | None = None,
+    ) -> dict[str, Any]:
+        """Past war summaries ({'items': [...], 'paging': ...}). Needs a public war log.
+
+        after: the cursor from a previous page's paging.cursors.after, to get the next page.
+        """
+        params: dict[str, Any] = {}
+        if limit:
+            params["limit"] = limit
+        if after:
+            params["after"] = after
+        return self._get(f"/clans/{encode_tag(clan_tag)}/warlog", params=params or None)
 
     def get_player(self, player_tag: str) -> dict[str, Any]:
         """Player profile: heroes, troops, achievements."""

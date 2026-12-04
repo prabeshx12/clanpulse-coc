@@ -77,6 +77,15 @@ def test_get_war_log_passes_limit_param() -> None:
     assert seen[0].url.params["limit"] == "5"
 
 
+def test_get_war_log_passes_after_cursor() -> None:
+    handler, seen = sequence(httpx.Response(200, json={"items": []}))
+
+    with make_client(handler) as coc:
+        coc.get_war_log("#ABC", limit=50, after="eyJwb3MiOjV9")
+
+    assert seen[0].url.params["after"] == "eyJwb3MiOjV9"
+
+
 # ---------------------------------------------------------------- error mapping
 
 @pytest.mark.parametrize(

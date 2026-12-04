@@ -40,7 +40,7 @@ class War(Base):
     opponent_name: Mapped[str] = mapped_column(String(50))
     team_size: Mapped[int]
     attacks_per_member: Mapped[int]                      # 2 regular, 1 CWL
-    preparation_start_time: Mapped[datetime]
+    preparation_start_time: Mapped[datetime | None]      # None for wars backfilled from /warlog
     start_time: Mapped[datetime]
     end_time: Mapped[datetime]
     state: Mapped[str] = mapped_column(String(20))       # preparation/inWar/warEnded
