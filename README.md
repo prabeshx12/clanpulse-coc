@@ -166,7 +166,7 @@ One focused task per day.
 - ✅ **Day 9:** Backfill past results from `/warlog` (summary only; it has no per-attack data)
 
 ### Phase 3: My Own API (Days 10–13)
-- ⬜ **Day 10:** FastAPI app; `GET /api/wars` and `GET /api/wars/{id}`
+- ✅ **Day 10:** FastAPI app; `GET /api/wars` and `GET /api/wars/{id}`
 - ⬜ **Day 11:** `stats.py`: per-member avg stars, avg destruction, triple rate, missed attacks (with tests)
 - ⬜ **Day 12:** `GET /api/members/{tag}/wars` and `GET /api/leaderboard?sort=stars|triples|missed`
 - ⬜ **Day 13:** Player lookup (separate, live): `GET /api/players/{tag}` proxies `/players/{tag}`, no storage
