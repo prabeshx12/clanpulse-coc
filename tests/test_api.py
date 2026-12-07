@@ -19,7 +19,7 @@ def make_war(opponent: str, end_day: int, **extra: object) -> War:
     return War(
         opponent_tag=f"#{opponent}", opponent_name=opponent, team_size=2, attacks_per_member=2,
         preparation_start_time=extra.pop("prep", T), start_time=end.replace(day=end_day - 1),
-        end_time=end, state="warEnded", result="win", clan_stars=5, opponent_stars=3, **extra,
+        end_time=end, state=extra.pop("state", "warEnded"), result="win", clan_stars=5, opponent_stars=3, **extra,
     )
 
 
@@ -105,3 +105,56 @@ def test_unknown_war_is_404(client: TestClient) -> None:
     response = client.get("/api/wars/9999")
     assert response.status_code == 404
     assert response.json() == {"detail": "War not found"}
+
+
+# ---------------------------------------------------------------- members & leaderboard
+# Seeded live war: alice attacked twice (3★ + 2★), bob never attacked (2 missed).
+
+@pytest.mark.parametrize("tag", ["%23A", "A", "a"])     # encoded "#", no "#", lowercase
+def test_member_wars(client: TestClient, ids: dict[str, int], tag: str) -> None:
+    response = client.get(f"/api/members/{tag}/wars")
+
+    assert response.status_code == 200
+    (war,) = response.json()                       # only the live war has a lineup
+    assert war["war_id"] == ids["live"]
+    assert war["stars"] == 5
+    assert [a["order"] for a in war["attacks"]] == [1, 4]
+    assert war["missed_attacks"] == 0
+
+
+def test_member_wars_missed_is_none_while_war_runs(
+    client: TestClient, factory: sessionmaker[Session], ids: dict[str, int],
+) -> None:
+    with factory() as s:
+        running = make_war("RUNNING", 26, state="inWar")
+        running.participants = [WarParticipant(
+            member_tag="#B", map_position=1, town_hall=14, attacks_used=0, attacks_allowed=2,
+        )]
+        s.add(running)
+        s.commit()
+
+    wars = client.get("/api/members/%23B/wars").json()
+    assert [w["opponent_name"] for w in wars] == ["RUNNING", "LIVE"]   # newest first
+    assert wars[0]["missed_attacks"] is None       # may still attack
+    assert wars[1]["missed_attacks"] == 2
+
+
+def test_unknown_member_is_404(client: TestClient) -> None:
+    assert client.get("/api/members/%23NOPE/wars").status_code == 404
+
+
+def test_leaderboard_by_stars(client: TestClient, ids: dict[str, int]) -> None:
+    board = client.get("/api/leaderboard").json()
+
+    assert [(r["rank"], r["name"]) for r in board] == [(1, "alice"), (2, "bob")]
+    assert board[0]["avg_stars"] == 2.5
+    assert board[1]["avg_stars"] is None           # never attacked -> last
+
+
+def test_leaderboard_by_missed_and_min_attacks(client: TestClient, ids: dict[str, int]) -> None:
+    assert client.get("/api/leaderboard?sort=missed").json()[0]["name"] == "bob"
+    assert [r["name"] for r in client.get("/api/leaderboard?min_attacks=1").json()] == ["alice"]
+
+
+def test_leaderboard_rejects_unknown_sort(client: TestClient) -> None:
+    assert client.get("/api/leaderboard?sort=trophies").status_code == 422

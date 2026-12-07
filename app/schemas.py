@@ -63,3 +63,37 @@ class WarDetail(WarSummary):
     preparation_start_time: datetime | None
     participants: list[ParticipantOut]
     attacks: list[AttackOut]
+
+
+class MemberWar(BaseModel):
+    """One war from a single member's point of view."""
+
+    war_id: int
+    opponent_name: str
+    end_time: datetime
+    state: str
+    result: str | None
+    map_position: int
+    town_hall: int
+    attacks_used: int
+    attacks_allowed: int
+    missed_attacks: int | None     # None until the war ends: they may still attack
+    stars: int                     # stars from this member's attacks
+    attacks: list[AttackOut]
+
+
+class LeaderboardEntry(BaseModel):
+    """One row of the leaderboard (MemberStats plus its rank)."""
+
+    rank: int
+    tag: str
+    name: str
+    in_clan: bool
+    wars: int
+    attacks: int
+    stars: int
+    triples: int
+    missed_attacks: int
+    avg_stars: float | None
+    avg_destruction: float | None
+    triple_rate: float | None

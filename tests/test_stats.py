@@ -7,7 +7,7 @@ from sqlalchemy.orm import Session
 
 from app.db import init_db, make_engine, make_session_factory
 from app.models import Member, War, WarAttack, WarParticipant
-from app.stats import MemberStats, member_stats
+from app.stats import MemberStats, member_stats, rank_members
 
 T = datetime(2026, 11, 20, 18, 0)
 
@@ -103,3 +103,34 @@ def test_members_who_left_are_included_and_sorted_by_name(session: Session) -> N
 
     assert [s.name for s in stats] == ["alice", "bob", "Zed"]   # case-insensitive
     assert stats[1].in_clan is False
+
+
+# ---------------------------------------------------------------- rank_members
+
+def stat(name: str, attacks: int, stars: int, triples: int, missed: int = 0,
+         in_clan: bool = True) -> MemberStats:
+    return MemberStats(
+        tag=f"#{name}", name=name, in_clan=in_clan, wars=1, attacks=attacks, stars=stars,
+        triples=triples, missed_attacks=missed, avg_destruction=None,
+    )
+
+
+def test_rank_by_stars_puts_non_attackers_last() -> None:
+    stats = [stat("low", 2, 2, 0), stat("none", 0, 0, 0), stat("high", 2, 6, 2)]
+    assert [s.name for s in rank_members(stats, "stars")] == ["high", "low", "none"]
+
+
+def test_rank_ties_break_on_more_attacks() -> None:
+    stats = [stat("one", 1, 3, 1), stat("four", 4, 12, 4)]      # both 3.00 avg
+    assert [s.name for s in rank_members(stats, "triples")] == ["four", "one"]
+
+
+def test_rank_by_missed_most_first() -> None:
+    stats = [stat("ok", 2, 4, 0, missed=0), stat("lazy", 0, 0, 0, missed=4)]
+    assert rank_members(stats, "missed")[0].name == "lazy"
+
+
+def test_rank_filters_min_attacks_and_left_members() -> None:
+    stats = [stat("tiny", 1, 3, 1), stat("gone", 4, 8, 1, in_clan=False), stat("main", 4, 10, 2)]
+    assert [s.name for s in rank_members(stats, min_attacks=2)] == ["main"]
+    assert [s.name for s in rank_members(stats, min_attacks=2, include_left=True)] == ["main", "gone"]
