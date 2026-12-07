@@ -6,6 +6,7 @@ Only ended wars count: during a war, attacks and missed attacks aren't final yet
 Wars backfilled from /warlog have no lineup or attacks, so they don't affect these numbers.
 """
 from dataclasses import dataclass
+from typing import Literal
 
 from sqlalchemy import case, func, select
 from sqlalchemy.orm import Session
@@ -88,6 +89,36 @@ def member_stats(session: Session) -> list[MemberStats]:
             avg_destruction=a.avg_destruction if a else None,
         ))
     return sorted(stats, key=lambda s: s.name.lower())
+
+
+SortKey = Literal["stars", "triples", "missed"]
+
+
+def rank_members(
+    stats: list[MemberStats], sort: SortKey = "stars",
+    min_attacks: int = 0, include_left: bool = False,
+) -> list[MemberStats]:
+    """Order members for a leaderboard, best first.
+
+    stars:   highest average stars per attack
+    triples: highest triple rate
+    missed:  most missed attacks (who needs a reminder)
+    min_attacks filters out tiny samples: one lucky 3-star shouldn't top the board.
+    """
+    rows = [
+        s for s in stats
+        if s.attacks >= min_attacks and (include_left or s.in_clan)
+    ]
+
+    def key(s: MemberStats) -> tuple:
+        value = {"stars": s.avg_stars, "triples": s.triple_rate, "missed": s.missed_attacks}[sort]
+        # Sort ascending on a tuple:
+        #   1. members with no value (never attacked) go last
+        #   2. bigger value first (negated)
+        #   3. tie-break: more attacks first, then name
+        return (value is None, -(value or 0), -s.attacks, s.name.lower())
+
+    return sorted(rows, key=key)
 
 
 def _fmt(value: float | None, pattern: str) -> str:
