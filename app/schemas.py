@@ -97,3 +97,42 @@ class LeaderboardEntry(BaseModel):
     avg_stars: float | None
     avg_destruction: float | None
     triple_rate: float | None
+
+
+class UnitOut(BaseModel):
+    """A hero, troop or spell and its level."""
+
+    name: str
+    level: int
+    max_level: int
+
+
+class ClanRef(BaseModel):
+    """Just enough to identify a clan."""
+
+    tag: str
+    name: str
+
+
+class PlayerOut(BaseModel):
+    """Live player profile from /players/{tag}, trimmed to what we show.
+
+    Not stored anywhere: every request fetches fresh data from the CoC API.
+    """
+
+    tag: str
+    name: str
+    town_hall: int
+    exp_level: int
+    trophies: int
+    best_trophies: int
+    war_stars: int
+    war_preference: str | None     # "in"/"out"; missing for some players
+    league: str | None
+    clan: ClanRef | None           # None if the player isn't in a clan
+    role: str | None               # game label (Elder, Co-Leader...); None without a clan
+    donations: int
+    donations_received: int
+    heroes: list[UnitOut]
+    troops: list[UnitOut]          # home village only
+    spells: list[UnitOut]

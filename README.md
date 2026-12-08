@@ -169,7 +169,7 @@ One focused task per day.
 - ✅ **Day 10:** FastAPI app; `GET /api/wars` and `GET /api/wars/{id}`
 - ✅ **Day 11:** `stats.py`: per-member avg stars, avg destruction, triple rate, missed attacks (with tests)
 - ✅ **Day 12:** `GET /api/members/{tag}/wars` and `GET /api/leaderboard?sort=stars|triples|missed`
-- ⬜ **Day 13:** Player lookup (separate, live): `GET /api/players/{tag}` proxies `/players/{tag}`, no storage
+- ✅ **Day 13:** Player lookup (separate, live): `GET /api/players/{tag}` proxies `/players/{tag}`, no storage
 
 ### Phase 4: Dashboard (Days 14–17)
 - ⬜ **Day 14:** Base Jinja2 layout + war history page
