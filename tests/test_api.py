@@ -2,11 +2,14 @@
 from collections.abc import Iterator
 from datetime import datetime
 from pathlib import Path
+from typing import Any
 
+import httpx
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session, sessionmaker
 
+from app.coc_client import InvalidIpError, MaintenanceError, NotFoundError
 from app.db import init_db, make_engine, make_session_factory
 from app.main import create_app
 from app.models import Member, War, WarAttack, WarParticipant
@@ -58,10 +61,30 @@ def ids(factory: sessionmaker[Session]) -> dict[str, int]:
         return seed(s)
 
 
+class FakeCoc:
+    """Stands in for CocClient: returns `player` or raises `error`, records tags asked for."""
+
+    def __init__(self) -> None:
+        self.player: dict[str, Any] = {}
+        self.error: Exception | None = None
+        self.asked: list[str] = []
+
+    def get_player(self, tag: str) -> dict[str, Any]:
+        self.asked.append(tag)
+        if self.error:
+            raise self.error
+        return self.player
+
+
 @pytest.fixture
-def client(factory: sessionmaker[Session]) -> Iterator[TestClient]:
+def coc() -> FakeCoc:
+    return FakeCoc()
+
+
+@pytest.fixture
+def client(factory: sessionmaker[Session], coc: FakeCoc) -> Iterator[TestClient]:
     # `with` runs the app's lifespan (startup), like a real server would.
-    with TestClient(create_app(factory)) as c:
+    with TestClient(create_app(factory, coc=coc)) as c:
         yield c
 
 
@@ -158,3 +181,70 @@ def test_leaderboard_by_missed_and_min_attacks(client: TestClient, ids: dict[str
 
 def test_leaderboard_rejects_unknown_sort(client: TestClient) -> None:
     assert client.get("/api/leaderboard?sort=trophies").status_code == 422
+
+
+# ---------------------------------------------------------------- live player lookup
+
+PLAYER = {
+    "tag": "#JQ80R2J9", "name": "Prabesh12", "townHallLevel": 17, "expLevel": 223,
+    "trophies": 36, "bestTrophies": 5202, "warStars": 1342, "warPreference": "in",
+    "role": "coLeader", "donations": 10, "donationsReceived": 20,
+    "clan": {"tag": "#YQPUY28V", "name": "Nepali Solo", "clanLevel": 22},
+    "leagueTier": {"id": 1, "name": "Dragon League 29"},
+    "heroes": [
+        {"name": "Barbarian King", "level": 99, "maxLevel": 115, "village": "home"},
+        {"name": "Battle Machine", "level": 30, "maxLevel": 35, "village": "builderBase"},
+    ],
+    "troops": [
+        {"name": "Barbarian", "level": 12, "maxLevel": 14, "village": "home"},
+        {"name": "Raged Barbarian", "level": 18, "maxLevel": 20, "village": "builderBase"},
+    ],
+    "spells": [{"name": "Lightning Spell", "level": 9, "maxLevel": 14, "village": "home"}],
+    "achievements": [{"name": "Bigger Coffers"}],          # dropped from our response
+}
+
+
+def test_player_lookup_trims_and_renames(client: TestClient, coc: FakeCoc) -> None:
+    coc.player = PLAYER
+    p = client.get("/api/players/%23JQ80R2J9").json()
+
+    assert (p["name"], p["town_hall"], p["league"], p["role"]) == ("Prabesh12", 17, "Dragon League 29", "Co-Leader")
+    assert p["clan"] == {"tag": "#YQPUY28V", "name": "Nepali Solo"}
+    assert [h["name"] for h in p["heroes"]] == ["Barbarian King"]      # builder base dropped
+    assert [t["name"] for t in p["troops"]] == ["Barbarian"]
+    assert p["spells"][0]["max_level"] == 14
+    assert "achievements" not in p
+
+
+@pytest.mark.parametrize("typed", ["%23JQ80R2J9", "JQ80R2J9", "jq80r2j9", "JQ8OR2J9"])  # last: letter O
+def test_player_tag_is_normalized(client: TestClient, coc: FakeCoc, typed: str) -> None:
+    coc.player = PLAYER
+    assert client.get(f"/api/players/{typed}").status_code == 200
+    assert coc.asked == ["#JQ80R2J9"]
+
+
+def test_player_without_clan(client: TestClient, coc: FakeCoc) -> None:
+    coc.player = {k: v for k, v in PLAYER.items() if k not in ("clan", "role", "leagueTier")}
+    p = client.get("/api/players/JQ80R2J9").json()
+    assert p["clan"] is None and p["role"] is None and p["league"] is None
+
+
+def test_invalid_tag_is_rejected_without_calling_api(client: TestClient, coc: FakeCoc) -> None:
+    response = client.get("/api/players/ABC123")          # A, B, 1 never appear in tags
+    assert response.status_code == 400
+    assert coc.asked == []
+
+
+@pytest.mark.parametrize(("error", "status"), [
+    (NotFoundError(404, "notFound", "nope"), 404),
+    (InvalidIpError(403, "accessDenied.invalidIp", "IP 1.2.3.4 not allowed"), 503),
+    (MaintenanceError(503, "inMaintenance", "down"), 503),
+    (httpx.ConnectTimeout("timed out"), 502),
+])
+def test_player_api_errors_map_to_http_status(
+    client: TestClient, coc: FakeCoc, error: Exception, status: int,
+) -> None:
+    coc.error = error
+    response = client.get("/api/players/JQ80R2J9")
+    assert response.status_code == status
+    assert "1.2.3.4" not in response.text                 # never leak our server's IP
