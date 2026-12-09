@@ -1,0 +1,65 @@
+{% extends "base.html" %}
+{% set active = "wars" %}
+
+{% block title %}War history{% endblock %}
+
+{% block content %}
+<h1>War history</h1>
+
+{% set wins, losses, ties = record.get("win", 0), record.get("lose", 0), record.get("tie", 0) %}
+{% set total = wins + losses + ties %}
+{% if total %}
+<p class="record">
+  <span class="win">{{ wins }} W</span> ·
+  <span class="lose">{{ losses }} L</span> ·
+  <span class="tie">{{ ties }} T</span>
+  <span class="muted">({{ "%.0f" | format(wins / total * 100) }}% win rate over {{ total }} wars)</span>
+</p>
+{% endif %}
+
+{% if wars %}
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr>
+        <th>Ended (UTC)</th>
+        <th>Opponent</th>
+        <th>Result</th>
+        <th class="num">Stars</th>
+        <th class="num">Destruction</th>
+        <th class="num">Size</th>
+        <th>Data</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for war in wars %}
+      <tr>
+        <td>{{ war.end_time.strftime("%Y-%m-%d") }}</td>
+        <td>{{ war.opponent_name }}{% if war.is_cwl %} <span class="tag">CWL</span>{% endif %}</td>
+        <td>
+          {% if war.result %}
+            <span class="badge {{ war.result }}">{{ war.result }}</span>
+          {% else %}
+            <span class="badge ongoing">{{ war.state }}</span>
+          {% endif %}
+        </td>
+        <td class="num">{{ war.clan_stars }} – {{ war.opponent_stars }}</td>
+        <td class="num">{{ "%.1f" | format(war.clan_destruction) }}% – {{ "%.1f" | format(war.opponent_destruction) }}%</td>
+        <td class="num">{{ war.team_size }}v{{ war.team_size }}</td>
+        {# Wars backfilled from /warlog have no lineup; live-tracked ones do. #}
+        <td class="muted">{{ "full" if war.id in with_lineup else "summary" }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+
+<nav class="pager">
+  {% if page > 1 %}<a href="/wars?page={{ page - 1 }}">← Newer</a>{% endif %}
+  <span class="muted">Page {{ page }}</span>
+  {% if has_next %}<a href="/wars?page={{ page + 1 }}">Older →</a>{% endif %}
+</nav>
+{% else %}
+<p class="muted">No wars stored yet. Run <code>python -m app.backfill</code> or start the scheduler.</p>
+{% endif %}
+{% endblock %}

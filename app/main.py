@@ -2,40 +2,32 @@
 
     uvicorn app.main:app --reload
 
-Then open http://127.0.0.1:8000/docs for the interactive docs FastAPI generates.
+Then open http://127.0.0.1:8000 for the web pages, or /docs for the interactive API docs.
 War endpoints read only from our own database. The player lookup is the one
 endpoint that calls the CoC API live (and stores nothing).
 """
 import re
-from collections.abc import AsyncIterator, Iterable, Iterator
+from collections.abc import AsyncIterator, Iterable
+from pathlib import Path
 from contextlib import asynccontextmanager
 from typing import Any
 
 import httpx
-from fastapi import APIRouter, Depends, FastAPI, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, FastAPI, HTTPException, Query
+from fastapi.staticfiles import StaticFiles
 from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload, sessionmaker
 
 from app.coc_client import (
     CocApiError, CocClient, InvalidIpError, MaintenanceError, NotFoundError, RateLimitedError,
 )
+from app.deps import get_coc, get_session
 from app.models import Member, War, WarAttack, WarParticipant
 from app.schemas import (
     AttackOut, ClanRef, LeaderboardEntry, MemberWar, ParticipantOut, PlayerOut, UnitOut,
     WarDetail, WarSummary,
 )
 from app.stats import SortKey, member_stats, rank_members
-
-
-def get_session(request: Request) -> Iterator[Session]:
-    """FastAPI dependency: one session per request, closed when the request finishes."""
-    with request.app.state.session_factory() as session:
-        yield session
-
-
-def get_coc(request: Request) -> CocClient:
-    """FastAPI dependency: the one CoC client created at startup."""
-    return request.app.state.coc
 
 
 # CoC tags only ever use these characters (no O, no 1, no letters like A or B).
@@ -271,8 +263,13 @@ def create_app(
         if own_client is not None:
             own_client.close()
 
+    from app.web import router as web_router
+
     app = FastAPI(title="ClanPulse", lifespan=lifespan)
-    app.include_router(router)
+    app.include_router(router)          # JSON API under /api
+    app.include_router(web_router)      # HTML pages
+    # Serve app/static/ (CSS) at /static/...
+    app.mount("/static", StaticFiles(directory=Path(__file__).parent / "static"), name="static")
     return app
 
 

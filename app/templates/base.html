@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  {# Child pages fill this block; "ClanPulse" alone if they don't. #}
+  <title>{% block title %}{% endblock %}{% if self.title() %} · {% endif %}ClanPulse</title>
+  <link rel="stylesheet" href="{{ url_for('static', path='style.css') }}">
+</head>
+<body>
+  <header class="site-header">
+    <a class="brand" href="/wars">ClanPulse</a>
+    <nav>
+      {# `active` is set by each page so its nav link gets highlighted. #}
+      <a href="/wars" {% if active == "wars" %}aria-current="page"{% endif %}>Wars</a>
+    </nav>
+  </header>
+
+  <main>
+    {% block content %}{% endblock %}
+  </main>
+
+  <footer class="site-footer">
+    This material is unofficial and is not endorsed by Supercell. For more information see
+    <a href="https://supercell.com/en/fan-content-policy/">Supercell's Fan Content Policy</a>.
+  </footer>
+</body>
+</html>

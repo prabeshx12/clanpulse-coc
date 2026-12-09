@@ -1,91 +1,15 @@
-"""Tests for the HTTP API in app/main.py, using FastAPI's TestClient (no real server)."""
-from collections.abc import Iterator
-from datetime import datetime
-from pathlib import Path
-from typing import Any
+"""Tests for the HTTP API in app/main.py, using FastAPI's TestClient (no real server).
 
+Fixtures (client, factory, ids, coc) live in tests/conftest.py.
+"""
 import httpx
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.coc_client import InvalidIpError, MaintenanceError, NotFoundError
-from app.db import init_db, make_engine, make_session_factory
-from app.main import create_app
-from app.models import Member, War, WarAttack, WarParticipant
-
-T = datetime(2026, 11, 20, 18, 0)
-
-
-def make_war(opponent: str, end_day: int, **extra: object) -> War:
-    end = datetime(2026, 11, end_day, 18, 0)
-    return War(
-        opponent_tag=f"#{opponent}", opponent_name=opponent, team_size=2, attacks_per_member=2,
-        preparation_start_time=extra.pop("prep", T), start_time=end.replace(day=end_day - 1),
-        end_time=end, state=extra.pop("state", "warEnded"), result="win", clan_stars=5, opponent_stars=3, **extra,
-    )
-
-
-def seed(session: Session) -> dict[str, int]:
-    """Two wars: one tracked live (lineup + attacks), one backfilled (summary only)."""
-    alice = Member(tag="#A", name="alice", town_hall=15, role="member", first_seen=T, last_seen=T)
-    bob = Member(tag="#B", name="bob", town_hall=14, role="admin", first_seen=T, last_seen=T)
-
-    live = make_war("LIVE", 24)
-    live.participants = [
-        WarParticipant(member=bob, map_position=2, town_hall=14, attacks_used=0, attacks_allowed=2),
-        WarParticipant(member=alice, map_position=1, town_hall=15, attacks_used=2, attacks_allowed=2),
-    ]
-    live.attacks = [
-        WarAttack(attacker_tag="#A", defender_tag="#X1", stars=3, destruction=100, order=4, duration=90),
-        WarAttack(attacker_tag="#A", defender_tag="#X2", stars=2, destruction=75, order=1, duration=150),
-    ]
-    old = make_war("OLD", 10, prep=None)
-    session.add_all([alice, bob, live, old])
-    session.commit()
-    return {"live": live.id, "old": old.id}
-
-
-@pytest.fixture
-def factory(tmp_path: Path) -> sessionmaker[Session]:
-    # A real file, not ":memory:": FastAPI runs sync endpoints in worker threads,
-    # and each thread would otherwise get its own empty in-memory database.
-    engine = make_engine(f"sqlite:///{tmp_path / 'test.db'}")
-    init_db(engine)
-    return make_session_factory(engine)
-
-
-@pytest.fixture
-def ids(factory: sessionmaker[Session]) -> dict[str, int]:
-    with factory() as s:
-        return seed(s)
-
-
-class FakeCoc:
-    """Stands in for CocClient: returns `player` or raises `error`, records tags asked for."""
-
-    def __init__(self) -> None:
-        self.player: dict[str, Any] = {}
-        self.error: Exception | None = None
-        self.asked: list[str] = []
-
-    def get_player(self, tag: str) -> dict[str, Any]:
-        self.asked.append(tag)
-        if self.error:
-            raise self.error
-        return self.player
-
-
-@pytest.fixture
-def coc() -> FakeCoc:
-    return FakeCoc()
-
-
-@pytest.fixture
-def client(factory: sessionmaker[Session], coc: FakeCoc) -> Iterator[TestClient]:
-    # `with` runs the app's lifespan (startup), like a real server would.
-    with TestClient(create_app(factory, coc=coc)) as c:
-        yield c
+from app.models import WarParticipant
+from tests.factories import FakeCoc, make_war
 
 
 def test_list_wars_newest_first(client: TestClient, ids: dict[str, int]) -> None:
