@@ -1,0 +1,116 @@
+{% extends "base.html" %}
+{% set active = "wars" %}
+
+{% block title %}vs {{ war.opponent_name }}{% endblock %}
+
+{% block content %}
+<p><a href="/wars">← All wars</a></p>
+
+<h1>
+  vs {{ war.opponent_name }}
+  {% if war.result %}
+    <span class="badge {{ war.result }}">{{ war.result }}</span>
+  {% else %}
+    <span class="badge ongoing">{{ war.state }}</span>
+  {% endif %}
+  {% if war.is_cwl %}<span class="tag">CWL</span>{% endif %}
+</h1>
+
+<div class="scoreboard">
+  <div>
+    <div class="score">{{ war.clan_stars }} – {{ war.opponent_stars }}</div>
+    <div class="muted">stars</div>
+  </div>
+  <div>
+    <div class="score">{{ "%.1f" | format(war.clan_destruction) }}% – {{ "%.1f" | format(war.opponent_destruction) }}%</div>
+    <div class="muted">destruction</div>
+  </div>
+  <div>
+    <div class="score">{{ war.team_size }}v{{ war.team_size }}</div>
+    <div class="muted">{{ war.attacks_per_member }} attack{{ "s" if war.attacks_per_member != 1 }} each</div>
+  </div>
+</div>
+<p class="muted">
+  {{ war.start_time.strftime("%Y-%m-%d %H:%M") }} → {{ war.end_time.strftime("%Y-%m-%d %H:%M") }} UTC
+  · opponent tag {{ war.opponent_tag }}
+</p>
+
+{% if not lineup %}
+  <p class="notice">
+    Summary only. This war came from the war log, which has no lineup or attacks.
+    Wars the scheduler tracks live show the full breakdown here.
+  </p>
+{% else %}
+
+<h2>Lineup</h2>
+{% if ended and total_missed %}
+  <p class="lose">{{ total_missed }} attack{{ "s" if total_missed != 1 }} missed.</p>
+{% elif not ended %}
+  <p class="muted">War in progress: missed attacks are only counted once it ends.</p>
+{% endif %}
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr>
+        <th class="num">#</th>
+        <th>Member</th>
+        <th class="num">TH</th>
+        <th class="num">Attacks</th>
+        <th class="num">Stars</th>
+        <th class="num">{{ "Missed" if ended else "Left" }}</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for row in lineup %}
+      {# Highlight anyone who didn't use all their attacks, but only once the war is over. #}
+      <tr{% if row.missed %} class="missed"{% endif %}>
+        <td class="num">{{ row.map_position }}</td>
+        <td>{{ row.name }}</td>
+        <td class="num">{{ row.town_hall }}</td>
+        <td class="num">{{ row.attacks_used }}/{{ row.attacks_allowed }}</td>
+        <td class="num">{{ row.stars }}</td>
+        <td class="num">
+          {% if ended %}{{ row.missed }}{% else %}{{ row.attacks_allowed - row.attacks_used }}{% endif %}
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+
+<h2>Attacks</h2>
+{% if war.attacks %}
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr>
+        <th class="num">Order</th>
+        <th>Attacker</th>
+        <th>Defender</th>
+        <th>Stars</th>
+        <th class="num">Destruction</th>
+        <th class="num">Time</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for a in war.attacks %}
+      {% set attacker = by_tag.get(a.attacker_tag) %}
+      <tr>
+        <td class="num">{{ a.order }}</td>
+        <td>{% if attacker %}#{{ attacker.map_position }} {{ attacker.name }}{% else %}{{ a.attacker_tag }}{% endif %}</td>
+        <td class="muted">{{ a.defender_tag }}</td>
+        <td class="stars s{{ a.stars }}">{{ a.stars | stars }}</td>
+        <td class="num">{{ "%.0f" | format(a.destruction) }}%</td>
+        <td class="num">{{ a.duration | duration }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% else %}
+  <p class="muted">No attacks yet.</p>
+{% endif %}
+
+{% endif %}
+{% endblock %}
