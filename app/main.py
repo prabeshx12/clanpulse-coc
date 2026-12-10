@@ -23,6 +23,7 @@ from app.coc_client import (
 )
 from app.deps import get_coc, get_session
 from app.models import Member, War, WarAttack, WarParticipant
+from app.queries import load_war_with_details
 from app.schemas import (
     AttackOut, ClanRef, LeaderboardEntry, MemberWar, ParticipantOut, PlayerOut, UnitOut,
     WarDetail, WarSummary,
@@ -65,12 +66,7 @@ def list_wars(
 @router.get("/wars/{war_id}", response_model=WarDetail)
 def get_war(war_id: int, session: Session = Depends(get_session)) -> WarDetail:
     """One war with its lineup and every attack."""
-    # selectinload fetches participants (+ their members) and attacks in a few
-    # extra queries up front, instead of one query per row later (the "N+1" problem).
-    war = session.get(War, war_id, options=[
-        selectinload(War.participants).selectinload(WarParticipant.member),
-        selectinload(War.attacks),
-    ])
+    war = load_war_with_details(session, war_id)
     if war is None:
         raise HTTPException(status_code=404, detail="War not found")
     return to_war_detail(war)

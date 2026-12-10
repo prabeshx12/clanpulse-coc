@@ -2,6 +2,7 @@
 
 These read the same database as the JSON API; they just return HTML instead of JSON.
 """
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, Query, Request
@@ -11,11 +12,28 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.deps import get_session
-from app.models import War, WarParticipant
+from app.models import War, WarAttack, WarParticipant
+from app.queries import load_war_with_details
 
 # Jinja2Templates turns on autoescaping for .html files: a clan named "<script>"
 # is shown as text, never run as code.
 templates = Jinja2Templates(directory=Path(__file__).parent / "templates")
+
+
+
+def stars_filter(stars: int) -> str:
+    """2 -> "★★☆". Used in templates as {{ attack.stars | stars }}."""
+    return "★" * stars + "☆" * (3 - stars)
+
+
+def duration_filter(seconds: int) -> str:
+    """150 -> "2:30". Used in templates as {{ attack.duration | duration }}."""
+    return f"{seconds // 60}:{seconds % 60:02d}"
+
+
+# Custom filters: plain Python functions the templates can call with `|`.
+templates.env.filters["stars"] = stars_filter
+templates.env.filters["duration"] = duration_filter
 
 router = APIRouter(include_in_schema=False)   # pages don't belong in the /docs API list
 
@@ -65,4 +83,57 @@ def war_history(
         "page": page,
         "has_next": has_next,
         "record": record,
+    })
+
+
+@dataclass
+class LineupRow:
+    """One member's line in the war detail page."""
+
+    map_position: int
+    name: str
+    tag: str
+    town_hall: int
+    attacks_used: int
+    attacks_allowed: int
+    stars: int
+    missed: int | None          # None while the war is still running
+    attacks: list[WarAttack] = field(default_factory=list)
+
+
+@router.get("/wars/{war_id}", response_class=HTMLResponse)
+def war_detail(
+    request: Request, war_id: int, session: Session = Depends(get_session),
+) -> HTMLResponse:
+    """One war: score, lineup with missed attacks highlighted, and every attack in order."""
+    war = load_war_with_details(session, war_id)
+    if war is None:
+        return templates.TemplateResponse(
+            request, "not_found.html", {"what": "war"}, status_code=404,
+        )
+
+    ended = war.state == "warEnded"
+    attacks_by_tag: dict[str, list[WarAttack]] = {}
+    for a in war.attacks:                       # already in attack order
+        attacks_by_tag.setdefault(a.attacker_tag, []).append(a)
+
+    lineup = []
+    for p in sorted(war.participants, key=lambda p: p.map_position):
+        attacks = attacks_by_tag.get(p.member_tag, [])
+        lineup.append(LineupRow(
+            map_position=p.map_position, name=p.member.name, tag=p.member_tag,
+            town_hall=p.town_hall, attacks_used=p.attacks_used,
+            attacks_allowed=p.attacks_allowed, stars=sum(a.stars for a in attacks),
+            missed=p.missed_attacks if ended else None, attacks=attacks,
+        ))
+
+    # For the attack list: who attacked, shown as "#3 alice".
+    by_tag = {row.tag: row for row in lineup}
+
+    return templates.TemplateResponse(request, "war_detail.html", {
+        "war": war,
+        "ended": ended,
+        "lineup": lineup,
+        "by_tag": by_tag,
+        "total_missed": sum(row.missed or 0 for row in lineup),
     })

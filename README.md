@@ -173,7 +173,7 @@ One focused task per day.
 
 ### Phase 4: Dashboard (Days 14–17)
 - ✅ **Day 14:** Base Jinja2 layout + war history page
-- ⬜ **Day 15:** War detail page: per-attack breakdown, missed attacks highlighted
+- ✅ **Day 15:** War detail page: per-attack breakdown, missed attacks highlighted
 - ⬜ **Day 16:** Member war-performance page with Chart.js (stars per war over time)
 - ⬜ **Day 17:** Player lookup page (search by tag); polish: empty states, "last updated"
 

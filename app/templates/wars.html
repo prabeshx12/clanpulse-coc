@@ -35,7 +35,7 @@
       {% for war in wars %}
       <tr>
         <td>{{ war.end_time.strftime("%Y-%m-%d") }}</td>
-        <td>{{ war.opponent_name }}{% if war.is_cwl %} <span class="tag">CWL</span>{% endif %}</td>
+        <td><a href="/wars/{{ war.id }}">{{ war.opponent_name }}</a>{% if war.is_cwl %} <span class="tag">CWL</span>{% endif %}</td>
         <td>
           {% if war.result %}
             <span class="badge {{ war.result }}">{{ war.result }}</span>
