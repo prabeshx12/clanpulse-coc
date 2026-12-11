@@ -117,6 +117,29 @@ tr.missed td:last-child { color: var(--lose); font-weight: 700; }
 .stars.s3 { color: var(--win); }
 .stars.s2 { color: var(--tie); }
 
+/* Member page: stat tiles and the chart. */
+.tiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(110px, 1fr));
+  gap: 12px;
+  margin: 16px 0;
+}
+.tile {
+  padding: 12px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+.tile.bad .score { color: var(--lose); }
+.chart-box {
+  position: relative;
+  height: 320px;
+  padding: 12px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+
 .pager { display: flex; gap: 16px; justify-content: center; padding: 16px 0; }
 
 .site-footer {

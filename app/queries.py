@@ -1,7 +1,8 @@
 """Database reads shared by the JSON API (main.py) and the HTML pages (web.py)."""
+from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
 
-from app.models import War, WarParticipant
+from app.models import War, WarAttack, WarParticipant
 
 
 def load_war_with_details(session: Session, war_id: int) -> War | None:
@@ -14,3 +15,26 @@ def load_war_with_details(session: Session, war_id: int) -> War | None:
         selectinload(War.participants).selectinload(WarParticipant.member),
         selectinload(War.attacks),
     ])
+
+
+def member_war_history(session: Session, tag: str) -> list[tuple[WarParticipant, list[WarAttack]]]:
+    """Every war this member was in, newest first, each with their attacks in order.
+
+    Two queries total: one for the lineup entries (with their war), one for all
+    of the member's attacks, which are then grouped by war in Python.
+    """
+    participations = session.scalars(
+        select(WarParticipant)
+        .join(War)
+        .where(WarParticipant.member_tag == tag)
+        .order_by(War.end_time.desc())
+        .options(selectinload(WarParticipant.war))
+    ).all()
+
+    attacks_by_war: dict[int, list[WarAttack]] = {}
+    for a in session.scalars(
+        select(WarAttack).where(WarAttack.attacker_tag == tag).order_by(WarAttack.order)
+    ):
+        attacks_by_war.setdefault(a.war_id, []).append(a)
+
+    return [(p, attacks_by_war.get(p.war_id, [])) for p in participations]

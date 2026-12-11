@@ -1,0 +1,154 @@
+{% extends "base.html" %}
+
+{% block title %}{{ member.name }}{% endblock %}
+
+{% block content %}
+<h1>
+  {{ member.name }}
+  {% if not member.in_clan %}<span class="tag">left the clan</span>{% endif %}
+</h1>
+<p class="muted">{{ member.tag }} · TH{{ member.town_hall }}{% if role %} · {{ role }}{% endif %}</p>
+
+{% if stats %}
+<div class="tiles">
+  <div class="tile"><div class="score">{{ stats.wars }}</div><div class="muted">wars</div></div>
+  <div class="tile"><div class="score">{{ stats.attacks }}</div><div class="muted">attacks</div></div>
+  <div class="tile">
+    <div class="score">{{ "%.2f" | format(stats.avg_stars) if stats.avg_stars is not none else "–" }}</div>
+    <div class="muted">avg stars</div>
+  </div>
+  <div class="tile">
+    <div class="score">{{ "%.0f%%" | format(stats.triple_rate * 100) if stats.triple_rate is not none else "–" }}</div>
+    <div class="muted">triples</div>
+  </div>
+  <div class="tile">
+    <div class="score">{{ "%.1f%%" | format(stats.avg_destruction) if stats.avg_destruction is not none else "–" }}</div>
+    <div class="muted">avg destruction</div>
+  </div>
+  <div class="tile{% if stats.missed_attacks %} bad{% endif %}">
+    <div class="score">{{ stats.missed_attacks }}</div><div class="muted">missed</div>
+  </div>
+</div>
+{% endif %}
+
+{% if chart.labels %}
+<h2>Stars per war</h2>
+<div class="chart-box">
+  <canvas id="stars-chart" aria-label="Stars earned per war, oldest to newest" role="img"></canvas>
+</div>
+
+{# The data travels as JSON in a non-executing script tag. `tojson` escapes <, > and &,
+   so a member or clan name can never break out of it and run as code. #}
+<script id="chart-data" type="application/json">{{ chart | tojson }}</script>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+<script>
+  (function () {
+    const data = JSON.parse(document.getElementById("chart-data").textContent);
+    // Reuse the page's CSS colours so the chart matches light and dark mode.
+    const css = getComputedStyle(document.documentElement);
+    const color = (name) => css.getPropertyValue(name).trim();
+
+    new Chart(document.getElementById("stars-chart"), {
+      data: {
+        labels: data.labels,
+        datasets: [
+          {
+            type: "bar",
+            label: "Stars",
+            data: data.stars,
+            // A war with missed attacks gets a red bar.
+            backgroundColor: data.missed.map((m) => (m > 0 ? color("--lose") : color("--accent"))),
+            yAxisID: "y",
+          },
+          {
+            type: "line",
+            label: "Max possible",
+            data: data.max_stars,
+            borderColor: color("--muted"),
+            borderDash: [4, 4],
+            pointRadius: 0,
+            yAxisID: "y",
+          },
+          {
+            type: "line",
+            label: "Avg destruction %",
+            data: data.destruction,
+            borderColor: color("--win"),
+            backgroundColor: color("--win"),
+            spanGaps: true,
+            yAxisID: "y1",
+          },
+        ],
+      },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        interaction: { mode: "index", intersect: false },
+        plugins: { legend: { labels: { color: color("--text") } } },
+        scales: {
+          x: { ticks: { color: color("--muted"), maxRotation: 45, autoSkip: true } },
+          y: {
+            beginAtZero: true,
+            ticks: { color: color("--muted"), stepSize: 1 },
+            title: { display: true, text: "stars", color: color("--muted") },
+          },
+          y1: {
+            position: "right",
+            min: 0,
+            max: 100,
+            grid: { drawOnChartArea: false },
+            ticks: { color: color("--muted") },
+            title: { display: true, text: "destruction %", color: color("--muted") },
+          },
+        },
+      },
+    });
+  })();
+</script>
+{% endif %}
+
+<h2>Wars</h2>
+{% if history %}
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr>
+        <th>Ended (UTC)</th>
+        <th>Opponent</th>
+        <th>Result</th>
+        <th class="num">Pos</th>
+        <th class="num">Attacks</th>
+        <th class="num">Stars</th>
+        <th>Each attack</th>
+        <th class="num">Missed</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for p, attacks in history %}
+      {% set ended = p.war.state == "warEnded" %}
+      <tr{% if ended and p.missed_attacks %} class="missed"{% endif %}>
+        <td>{{ p.war.end_time.strftime("%Y-%m-%d") }}</td>
+        <td><a href="/wars/{{ p.war_id }}">{{ p.war.opponent_name }}</a></td>
+        <td>
+          {% if p.war.result %}<span class="badge {{ p.war.result }}">{{ p.war.result }}</span>
+          {% else %}<span class="badge ongoing">{{ p.war.state }}</span>{% endif %}
+        </td>
+        <td class="num">{{ p.map_position }}</td>
+        <td class="num">{{ p.attacks_used }}/{{ p.attacks_allowed }}</td>
+        <td class="num">{{ attacks | sum(attribute="stars") }}</td>
+        <td>
+          {% for a in attacks %}<span class="stars s{{ a.stars }}">{{ a.stars | stars }}</span> {% endfor %}
+        </td>
+        <td class="num">{{ p.missed_attacks if ended else "–" }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% else %}
+<p class="muted">
+  No tracked wars yet. Wars from the war log have no lineup, so a member's history
+  starts with the first war the scheduler tracks live.
+</p>
+{% endif %}
+{% endblock %}
