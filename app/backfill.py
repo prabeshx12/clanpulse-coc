@@ -8,22 +8,17 @@ only for wars it sees live. Safe to run again: known wars are skipped.
 """
 from collections import Counter
 from collections.abc import Iterator
-from datetime import datetime, timedelta
+from datetime import timedelta
 from typing import Any, Protocol
 
-from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.collector import parse_coc_time
 from app.models import War
+from app.queries import find_war_by_end_time
 
 # Regular war battle days are always 24h; the war log has no start time, so we derive it.
 BATTLE_DAY = timedelta(hours=24)
-
-# The war log's endTime can differ from /currentwar's by a second or so,
-# so an existing war matches if its end_time is within this window.
-MATCH_WINDOW = timedelta(minutes=10)
-
 
 class WarLogSource(Protocol):
     """Anything with get_war_log, e.g. CocClient or a fake in tests."""
@@ -47,16 +42,6 @@ def iter_war_log(
             return
 
 
-def find_existing_war(session: Session, opponent_tag: str, end_time: datetime) -> War | None:
-    """Find a stored war against this opponent that ended at (about) this time."""
-    return session.scalars(
-        select(War).where(
-            War.opponent_tag == opponent_tag,
-            War.end_time.between(end_time - MATCH_WINDOW, end_time + MATCH_WINDOW),
-        )
-    ).first()
-
-
 def backfill_entry(session: Session, entry: dict[str, Any]) -> str:
     """Store one war log entry. Returns "added", "exists" or "skipped"."""
     clan, opponent = entry["clan"], entry["opponent"]
@@ -67,7 +52,7 @@ def backfill_entry(session: Session, entry: dict[str, Any]) -> str:
         return "skipped"
 
     end_time = parse_coc_time(entry["endTime"])
-    war = find_existing_war(session, opponent["tag"], end_time)
+    war = find_war_by_end_time(session, opponent["tag"], end_time)
     if war is not None:
         # Already stored (probably by the live collector, with full detail): keep it.
         if war.result is None:

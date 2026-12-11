@@ -203,3 +203,46 @@ def test_missed_attacks_after_war_ends(session: Session) -> None:
 
     missed = {p.member_tag: p.missed_attacks for p in war.participants}
     assert missed == {"#A": 1, "#B": 2}             # alice used 1 of 2, bob none
+
+
+def test_live_poll_reuses_war_already_backfilled(session: Session) -> None:
+    """Backfill ran first: it stored this war with an estimated start (end - 24h) from
+    the war log's endTime, which is 1 second later than /currentwar's. The collector
+    must attach the lineup to that row, not create a second copy of the war."""
+    backfilled = War(
+        opponent_tag="#OPP", opponent_name="ouwe NL", team_size=2, attacks_per_member=2,
+        preparation_start_time=None,
+        start_time=datetime(2026, 11, 23, 18, 30, 58),       # estimated, 1s off
+        end_time=datetime(2026, 11, 24, 18, 30, 58),
+        state="warEnded", result="win",
+    )
+    session.add(backfilled)
+    session.commit()
+
+    sync_members(session, clan_payload(("#A", "alice", "member"), ("#B", "bob", "member")), NOW)
+    war = upsert_war(session, war_payload("warEnded", stars=5, alice_attacks=2, opponent_stars=1), LATER)
+    session.commit()
+
+    assert session.scalar(select(func.count()).select_from(War)) == 1
+    assert war is backfilled                                   # same row
+    assert war.start_time == datetime(2026, 11, 23, 18, 30, 57)  # estimate replaced
+    assert war.preparation_start_time is not None               # now known
+    assert len(war.participants) == 2 and len(war.attacks) == 2
+
+
+def test_different_war_against_same_opponent_is_not_merged(session: Session) -> None:
+    """A rematch days later must be a new war, not matched to the old one."""
+    old = War(
+        opponent_tag="#OPP", opponent_name="ouwe NL", team_size=2, attacks_per_member=2,
+        start_time=datetime(2026, 11, 1, 18, 30), end_time=datetime(2026, 11, 2, 18, 30),
+        state="warEnded", result="lose",
+    )
+    session.add(old)
+    session.commit()
+
+    sync_members(session, clan_payload(("#A", "alice", "member"), ("#B", "bob", "member")), NOW)
+    upsert_war(session, war_payload("inWar"), NOW)
+    session.commit()
+
+    assert session.scalar(select(func.count()).select_from(War)) == 2
+    assert old.result == "lose" and old.participants == []
