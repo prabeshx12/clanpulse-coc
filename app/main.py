@@ -6,7 +6,6 @@ Then open http://127.0.0.1:8000 for the web pages, or /docs for the interactive 
 War endpoints read only from our own database. The player lookup is the one
 endpoint that calls the CoC API live (and stores nothing).
 """
-import re
 from collections.abc import AsyncIterator, Iterable
 from pathlib import Path
 from contextlib import asynccontextmanager
@@ -16,35 +15,20 @@ import httpx
 from fastapi import APIRouter, Depends, FastAPI, HTTPException, Query
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy import select
-from sqlalchemy.orm import Session, selectinload, sessionmaker
+from sqlalchemy.orm import Session, sessionmaker
 
 from app.coc_client import (
     CocApiError, CocClient, InvalidIpError, MaintenanceError, NotFoundError, RateLimitedError,
 )
+from app.clash import TAG_PATTERN, normalize_tag, role_label
 from app.deps import get_coc, get_session
-from app.models import Member, War, WarAttack, WarParticipant
-from app.queries import load_war_with_details
+from app.models import Member, War
+from app.queries import load_war_with_details, member_war_history
 from app.schemas import (
     AttackOut, ClanRef, LeaderboardEntry, MemberWar, ParticipantOut, PlayerOut, UnitOut,
     WarDetail, WarSummary,
 )
 from app.stats import SortKey, member_stats, rank_members
-
-
-# CoC tags only ever use these characters (no O, no 1, no letters like A or B).
-TAG_PATTERN = re.compile(r"^#[0289PYLQGRJCUV]+$")
-
-# What the game shows for each API role name.
-ROLE_LABELS = {"leader": "Leader", "coLeader": "Co-Leader", "admin": "Elder", "member": "Member"}
-
-
-def normalize_tag(tag: str) -> str:
-    """Clean up a tag typed by a person: add '#', uppercase, and O -> 0.
-
-    People often type the letter O, but tags only contain the digit 0.
-    """
-    tag = tag.strip().upper().replace("O", "0")
-    return tag if tag.startswith("#") else f"#{tag}"
 
 
 # A router groups endpoints; create_app() attaches it to the app.
@@ -83,24 +67,8 @@ def get_member_wars(tag: str, session: Session = Depends(get_session)) -> list[M
     if member is None:
         raise HTTPException(status_code=404, detail="Member not found")
 
-    participations = session.scalars(
-        select(WarParticipant)
-        .join(War)
-        .where(WarParticipant.member_tag == member.tag)
-        .order_by(War.end_time.desc())
-        .options(selectinload(WarParticipant.war))
-    ).all()
-
-    # All of this member's attacks in those wars, in one query, grouped by war.
-    attacks_by_war: dict[int, list[WarAttack]] = {}
-    for a in session.scalars(
-        select(WarAttack).where(WarAttack.attacker_tag == member.tag).order_by(WarAttack.order)
-    ):
-        attacks_by_war.setdefault(a.war_id, []).append(a)
-
     result = []
-    for p in participations:
-        attacks = attacks_by_war.get(p.war_id, [])
+    for p, attacks in member_war_history(session, member.tag):
         result.append(MemberWar(
             war_id=p.war_id,
             opponent_name=p.war.opponent_name,
@@ -185,7 +153,7 @@ def to_player_out(data: dict[str, Any]) -> PlayerOut:
         war_preference=data.get("warPreference"),
         league=league["name"] if league else None,
         clan=ClanRef(tag=clan["tag"], name=clan["name"]) if clan else None,
-        role=ROLE_LABELS.get(role, role) if role else None,
+        role=role_label(role),
         donations=data.get("donations", 0),
         donations_received=data.get("donationsReceived", 0),
         heroes=_units(h for h in data.get("heroes", []) if h.get("village") == "home"),

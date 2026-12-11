@@ -66,7 +66,7 @@
       {# Highlight anyone who didn't use all their attacks, but only once the war is over. #}
       <tr{% if row.missed %} class="missed"{% endif %}>
         <td class="num">{{ row.map_position }}</td>
-        <td>{{ row.name }}</td>
+        <td><a href="/members/{{ row.tag[1:] }}">{{ row.name }}</a></td>
         <td class="num">{{ row.town_hall }}</td>
         <td class="num">{{ row.attacks_used }}/{{ row.attacks_allowed }}</td>
         <td class="num">{{ row.stars }}</td>

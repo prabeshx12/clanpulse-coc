@@ -11,9 +11,11 @@ from fastapi.templating import Jinja2Templates
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from app.clash import normalize_tag, role_label
 from app.deps import get_session
-from app.models import War, WarAttack, WarParticipant
-from app.queries import load_war_with_details
+from app.models import Member, War, WarAttack, WarParticipant
+from app.queries import load_war_with_details, member_war_history
+from app.stats import member_stats
 
 # Jinja2Templates turns on autoescaping for .html files: a clan named "<script>"
 # is shown as text, never run as code.
@@ -136,4 +138,41 @@ def war_detail(
         "lineup": lineup,
         "by_tag": by_tag,
         "total_missed": sum(row.missed or 0 for row in lineup),
+    })
+
+
+@router.get("/members/{tag}", response_class=HTMLResponse)
+def member_page(
+    request: Request, tag: str, session: Session = Depends(get_session),
+) -> HTMLResponse:
+    """One member's war performance: totals, a stars-per-war chart, and every war."""
+    member = session.get(Member, normalize_tag(tag))
+    if member is None:
+        return templates.TemplateResponse(
+            request, "not_found.html", {"what": "member"}, status_code=404,
+        )
+
+    history = member_war_history(session, member.tag)       # newest first
+    stats = next((s for s in member_stats(session) if s.tag == member.tag), None)
+
+    # Chart: ended wars only (a running war's stars aren't final), oldest -> newest
+    # so time reads left to right.
+    ended = [(p, attacks) for p, attacks in reversed(history) if p.war.state == "warEnded"]
+    chart = {
+        "labels": [f"{p.war.end_time:%b %d} vs {p.war.opponent_name}" for p, _ in ended],
+        "stars": [sum(a.stars for a in attacks) for _, attacks in ended],
+        "max_stars": [p.attacks_allowed * 3 for p, _ in ended],
+        "destruction": [
+            round(sum(a.destruction for a in attacks) / len(attacks), 1) if attacks else None
+            for _, attacks in ended
+        ],
+        "missed": [p.missed_attacks for p, _ in ended],
+    }
+
+    return templates.TemplateResponse(request, "member.html", {
+        "member": member,
+        "role": role_label(member.role),
+        "stats": stats,
+        "history": history,
+        "chart": chart,
     })

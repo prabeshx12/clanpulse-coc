@@ -1,10 +1,13 @@
 """Tests for the HTML pages in app/web.py. They check what's in the HTML, not how it looks."""
+import json
+import re
+
 from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session, sessionmaker
 
 from app import web
-from app.models import WarParticipant
-from tests.factories import make_war
+from app.models import Member, WarAttack, WarParticipant
+from tests.factories import T, make_war
 
 
 def test_home_redirects_to_wars(client: TestClient) -> None:
@@ -145,3 +148,90 @@ def test_template_filters() -> None:
     assert web.stars_filter(3) == "★★★"
     assert web.duration_filter(65) == "1:05"
     assert web.duration_filter(180) == "3:00"
+
+
+
+# ---------------------------------------------------------------- member page
+
+def chart_data(html: str) -> dict:
+    """Pull the JSON the page hands to Chart.js out of its <script> tag."""
+    match = re.search(r'<script id="chart-data" type="application/json">(.*?)</script>', html, re.S)
+    assert match, "no chart data on the page"
+    return json.loads(match.group(1))
+
+
+def test_member_page_stats_and_chart(client: TestClient, ids: dict[str, int]) -> None:
+    html = client.get("/members/A").text
+
+    assert "<title>alice · ClanPulse</title>" in html
+    assert "2.50" in html and "50%" in html                # avg stars, triple rate
+    data = chart_data(html)
+    assert data["stars"] == [5]                            # 2★ + 3★ in the LIVE war
+    assert data["max_stars"] == [6]
+    assert data["destruction"] == [87.5]                   # (75 + 100) / 2
+    assert data["missed"] == [0]
+    assert f'href="/wars/{ids['live']}"' in html
+
+
+def test_member_page_highlights_missed(client: TestClient, ids: dict[str, int]) -> None:
+    html = client.get("/members/%23B").text                # encoded "#" works too
+    assert 'class="missed"' in html
+    assert 'class="tile bad"' in html
+    assert chart_data(html)["missed"] == [2]
+
+
+def test_running_war_listed_but_not_charted(
+    client: TestClient, factory: sessionmaker[Session], ids: dict[str, int],
+) -> None:
+    with factory() as s:
+        war = make_war("RUNNING", 26, state="inWar", result=None)
+        war.participants = [WarParticipant(
+            member_tag="#A", map_position=1, town_hall=15, attacks_used=1, attacks_allowed=2,
+        )]
+        war.attacks = [WarAttack(attacker_tag="#A", defender_tag="#D", stars=1,
+                                 destruction=40, order=1, duration=60)]
+        s.add(war)
+        s.commit()
+
+    html = client.get("/members/A").text
+    assert "RUNNING" in html                               # in the table
+    assert chart_data(html)["stars"] == [5]                # but not in the chart
+
+
+def test_member_without_tracked_wars(client: TestClient, factory: sessionmaker[Session]) -> None:
+    with factory() as s:
+        s.add(Member(tag="#C", name="carol", town_hall=12, role="admin", first_seen=T, last_seen=T))
+        s.commit()
+
+    html = client.get("/members/C").text
+    assert "Elder" in html                                 # role shown with its game label
+    assert "No tracked wars yet" in html
+    assert "stars-chart" not in html
+
+
+def test_chart_data_cannot_break_out_of_script(
+    client: TestClient, factory: sessionmaker[Session], ids: dict[str, int],
+) -> None:
+    evil = "</script><script>alert(1)</script>"
+    with factory() as s:
+        war = make_war("X", 12)
+        war.opponent_name = evil
+        war.participants = [WarParticipant(
+            member_tag="#A", map_position=1, town_hall=15, attacks_used=0, attacks_allowed=2,
+        )]
+        s.add(war)
+        s.commit()
+
+    html = client.get("/members/A").text
+    assert evil not in html
+    assert any(evil in label for label in chart_data(html)["labels"])   # still intact as data
+
+
+def test_unknown_member_is_html_404(client: TestClient) -> None:
+    response = client.get("/members/NOPE")
+    assert response.status_code == 404
+    assert "That member isn't in the database" in response.text
+
+
+def test_war_detail_links_to_member_pages(client: TestClient, ids: dict[str, int]) -> None:
+    assert 'href="/members/A"' in client.get(f"/wars/{ids['live']}").text
