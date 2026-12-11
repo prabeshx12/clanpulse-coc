@@ -1,4 +1,6 @@
 """Database reads shared by the JSON API (main.py) and the HTML pages (web.py)."""
+from datetime import datetime, timedelta
+
 from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
 
@@ -38,3 +40,22 @@ def member_war_history(session: Session, tag: str) -> list[tuple[WarParticipant,
         attacks_by_war.setdefault(a.war_id, []).append(a)
 
     return [(p, attacks_by_war.get(p.war_id, [])) for p in participations]
+
+
+# The war log's endTime can differ from /currentwar's by a second or so,
+# so a stored war matches if its end_time is within this window.
+MATCH_WINDOW = timedelta(minutes=10)
+
+
+def find_war_by_end_time(session: Session, opponent_tag: str, end_time: datetime) -> War | None:
+    """Find a stored war against this opponent that ended at (about) this time.
+
+    Used by both the backfill and the collector, so the same war coming in from
+    /warlog and from /currentwar always lands on one row.
+    """
+    return session.scalars(
+        select(War).where(
+            War.opponent_tag == opponent_tag,
+            War.end_time.between(end_time - MATCH_WINDOW, end_time + MATCH_WINDOW),
+        )
+    ).first()

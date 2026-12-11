@@ -10,6 +10,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.models import Member, War, WarAttack, WarParticipant
+from app.queries import find_war_by_end_time
 
 # Example: "20261123T183057.000Z"
 COC_TIME_FORMAT = "%Y%m%dT%H%M%S.%fZ"
@@ -113,19 +114,27 @@ def upsert_war(session: Session, data: dict[str, Any], now: datetime) -> War | N
     clan, opponent = data["clan"], data["opponent"]
     start_time = parse_coc_time(data["startTime"])
 
+    end_time = parse_coc_time(data["endTime"])
+
     # The API has no war ID, so (opponent tag, start time) identifies a war.
     war = session.scalars(
         select(War).where(War.opponent_tag == opponent["tag"], War.start_time == start_time)
     ).one_or_none()
     if war is None:
+        # Not found exactly: it may already be stored from the war log backfill,
+        # whose start time is estimated (end - 24h) and can be off by a second.
+        war = find_war_by_end_time(session, opponent["tag"], end_time)
+    if war is None:
         war = War(opponent_tag=opponent["tag"], start_time=start_time)
         session.add(war)
+    else:
+        war.start_time = start_time          # replace any estimate with the real value
 
     war.opponent_name = opponent["name"]
     war.team_size = data["teamSize"]
     war.attacks_per_member = data.get("attacksPerMember", 1)   # missing in CWL wars
     war.preparation_start_time = parse_coc_time(data["preparationStartTime"])
-    war.end_time = parse_coc_time(data["endTime"])
+    war.end_time = end_time
     war.state = data["state"]
     war.clan_stars = clan["stars"]
     war.clan_destruction = clan["destructionPercentage"]
