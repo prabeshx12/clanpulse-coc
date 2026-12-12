@@ -13,7 +13,13 @@
     <nav>
       {# `active` is set by each page so its nav link gets highlighted. #}
       <a href="/wars" {% if active == "wars" %}aria-current="page"{% endif %}>Wars</a>
+      <a href="/players" {% if active == "players" %}aria-current="page"{% endif %}>Player lookup</a>
     </nav>
+    {# When the collector last polled the API. Stale (old or never) gets a warning colour. #}
+    <span class="updated{% if stale %} stale{% endif %}"
+          {% if last_updated %}title="{{ last_updated.strftime('%Y-%m-%d %H:%M') }} UTC"{% endif %}>
+      {% if last_updated_ago %}Updated {{ last_updated_ago }}{% else %}Never updated{% endif %}
+    </span>
   </header>
 
   <main>

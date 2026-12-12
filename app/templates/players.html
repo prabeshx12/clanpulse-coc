@@ -1,0 +1,81 @@
+{% extends "base.html" %}
+{% set active = "players" %}
+
+{% block title %}{% if player %}{{ player.name }}{% else %}Player lookup{% endif %}{% endblock %}
+
+{% block content %}
+<h1>Player lookup</h1>
+<p class="muted">Any player, any clan. Fetched live from the Clash of Clans API; nothing is saved.</p>
+
+{# method="get": the search ends up in the URL (/players?tag=...), so results can be bookmarked. #}
+<form class="search" method="get" action="/players">
+  <label for="tag" class="visually-hidden">Player tag</label>
+  <input id="tag" name="tag" value="{{ tag }}" placeholder="#2PP" autocomplete="off"
+         spellcheck="false" autocapitalize="characters" required>
+  <button type="submit">Look up</button>
+</form>
+
+{% if error %}
+  <p class="notice error">{{ error }}</p>
+{% elif not player %}
+  <p class="muted">
+    Enter a player tag. You'll find it under the name on their in-game profile.
+    The <code>#</code> is optional, and a letter O is read as a zero.
+  </p>
+{% else %}
+
+<section class="profile">
+  <h2 class="profile-name">
+    {{ player.name }}
+    <span class="muted">{{ player.tag }}</span>
+  </h2>
+  <p class="muted">
+    {% if player.clan %}
+      {{ player.role or "Member" }} of {{ player.clan.name }} ({{ player.clan.tag }})
+    {% else %}
+      Not in a clan
+    {% endif %}
+    {% if tracked %} · <a href="/members/{{ player.tag[1:] }}">war history →</a>{% endif %}
+  </p>
+
+  <div class="tiles">
+    <div class="tile"><div class="score">TH{{ player.town_hall }}</div><div class="muted">town hall</div></div>
+    <div class="tile"><div class="score">{{ player.exp_level }}</div><div class="muted">XP level</div></div>
+    <div class="tile">
+      <div class="score">{{ player.trophies }}</div>
+      <div class="muted">trophies (best {{ player.best_trophies }})</div>
+    </div>
+    <div class="tile"><div class="score">{{ player.war_stars }}</div><div class="muted">war stars</div></div>
+    <div class="tile">
+      <div class="score">{{ player.donations }}</div>
+      <div class="muted">donated ({{ player.donations_received }} received)</div>
+    </div>
+    <div class="tile">
+      <div class="score">{{ {"in": "In", "out": "Out"}.get(player.war_preference, "–") }}</div>
+      <div class="muted">war preference</div>
+    </div>
+  </div>
+  {% if player.league %}<p class="muted">League: {{ player.league }}</p>{% endif %}
+
+  {% macro unit_list(title, units) %}
+    {# A macro is a reusable template function: same markup for heroes, troops and spells. #}
+    {% if units %}
+    <h2>{{ title }}</h2>
+    <div class="units">
+      {% for u in units %}
+      {% set pct = (u.level / u.max_level * 100) if u.max_level else 100 %}
+      <div class="unit{% if u.level >= u.max_level %} maxed{% endif %}">
+        <div class="unit-head"><span>{{ u.name }}</span><span>{{ u.level }}/{{ u.max_level }}</span></div>
+        <div class="bar"><div style="width: {{ '%.0f' | format(pct) }}%"></div></div>
+      </div>
+      {% endfor %}
+    </div>
+    {% endif %}
+  {% endmacro %}
+
+  {{ unit_list("Heroes", player.heroes) }}
+  {{ unit_list("Troops", player.troops) }}
+  {{ unit_list("Spells", player.spells) }}
+</section>
+{% endif %}
+{% endblock %}

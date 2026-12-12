@@ -6,27 +6,24 @@ Then open http://127.0.0.1:8000 for the web pages, or /docs for the interactive 
 War endpoints read only from our own database. The player lookup is the one
 endpoint that calls the CoC API live (and stores nothing).
 """
-from collections.abc import AsyncIterator, Iterable
+from collections.abc import AsyncIterator
 from pathlib import Path
 from contextlib import asynccontextmanager
 from typing import Any
 
-import httpx
 from fastapi import APIRouter, Depends, FastAPI, HTTPException, Query
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
-from app.coc_client import (
-    CocApiError, CocClient, InvalidIpError, MaintenanceError, NotFoundError, RateLimitedError,
-)
-from app.clash import TAG_PATTERN, normalize_tag, role_label
+from app.clash import normalize_tag
+from app.coc_client import CocClient
 from app.deps import get_coc, get_session
 from app.models import Member, War
+from app.players import PlayerLookupError, fetch_player
 from app.queries import load_war_with_details, member_war_history
 from app.schemas import (
-    AttackOut, ClanRef, LeaderboardEntry, MemberWar, ParticipantOut, PlayerOut, UnitOut,
-    WarDetail, WarSummary,
+    AttackOut, LeaderboardEntry, MemberWar, ParticipantOut, PlayerOut, WarDetail, WarSummary,
 )
 from app.stats import SortKey, member_stats, rank_members
 
@@ -112,54 +109,10 @@ def get_leaderboard(
 @router.get("/players/{tag}", response_model=PlayerOut)
 def get_player(tag: str, coc: CocClient = Depends(get_coc)) -> PlayerOut:
     """Live lookup of any player by tag. Fetched from the CoC API on every request."""
-    tag = normalize_tag(tag)
-    if not TAG_PATTERN.match(tag):
-        # Catch typos here instead of spending an API call on a guaranteed 404.
-        raise HTTPException(status_code=400, detail=f"{tag} is not a valid player tag")
-
     try:
-        data = coc.get_player(tag)
-    except NotFoundError:
-        raise HTTPException(status_code=404, detail="Player not found")
-    except InvalidIpError:
-        # Our server's problem, not the caller's. Don't echo the CoC message: it contains our IP.
-        raise HTTPException(status_code=503, detail="CoC API key is not allowed from this server's IP")
-    except (RateLimitedError, MaintenanceError):
-        raise HTTPException(status_code=503, detail="CoC API is busy or under maintenance, try again later")
-    except (CocApiError, httpx.TransportError):
-        # 502 Bad Gateway: we're a proxy and the server behind us failed.
-        raise HTTPException(status_code=502, detail="CoC API request failed")
-    return to_player_out(data)
-
-
-def _units(items: Iterable[dict[str, Any]]) -> list[UnitOut]:
-    """Keep only name and levels from the API's unit entries."""
-    return [UnitOut(name=i["name"], level=i["level"], max_level=i["maxLevel"]) for i in items]
-
-
-def to_player_out(data: dict[str, Any]) -> PlayerOut:
-    """Convert the raw /players/{tag} JSON into our trimmed PlayerOut."""
-    clan = data.get("clan")
-    role = data.get("role")
-    league = data.get("leagueTier") or data.get("league")     # newer and older field names
-    return PlayerOut(
-        tag=data["tag"],
-        name=data["name"],
-        town_hall=data["townHallLevel"],
-        exp_level=data["expLevel"],
-        trophies=data["trophies"],
-        best_trophies=data["bestTrophies"],
-        war_stars=data["warStars"],
-        war_preference=data.get("warPreference"),
-        league=league["name"] if league else None,
-        clan=ClanRef(tag=clan["tag"], name=clan["name"]) if clan else None,
-        role=role_label(role),
-        donations=data.get("donations", 0),
-        donations_received=data.get("donationsReceived", 0),
-        heroes=_units(h for h in data.get("heroes", []) if h.get("village") == "home"),
-        troops=_units(t for t in data.get("troops", []) if t.get("village") == "home"),
-        spells=_units(data.get("spells", [])),
-    )
+        return fetch_player(coc, tag)
+    except PlayerLookupError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.detail)
 
 
 def to_war_detail(war: War) -> WarDetail:
