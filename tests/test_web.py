@@ -1,13 +1,16 @@
 """Tests for the HTML pages in app/web.py. They check what's in the HTML, not how it looks."""
 import json
 import re
+from datetime import datetime, timedelta
 
+import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session, sessionmaker
 
 from app import web
 from app.models import Member, WarAttack, WarParticipant
-from tests.factories import T, make_war
+from app.coc_client import InvalidIpError, NotFoundError
+from tests.factories import T, FakeCoc, make_war
 
 
 def test_home_redirects_to_wars(client: TestClient) -> None:
@@ -235,3 +238,106 @@ def test_unknown_member_is_html_404(client: TestClient) -> None:
 
 def test_war_detail_links_to_member_pages(client: TestClient, ids: dict[str, int]) -> None:
     assert 'href="/members/A"' in client.get(f"/wars/{ids['live']}").text
+
+
+
+# ---------------------------------------------------------------- player lookup page
+
+PLAYER = {
+    "tag": "#JQ80R2J9", "name": "Prabesh12", "townHallLevel": 17, "expLevel": 223,
+    "trophies": 36, "bestTrophies": 5202, "warStars": 1342, "warPreference": "in",
+    "role": "coLeader", "donations": 10, "donationsReceived": 20,
+    "clan": {"tag": "#YQPUY28V", "name": "Nepali Solo"},
+    "leagueTier": {"name": "Dragon League 29"},
+    "heroes": [{"name": "Barbarian King", "level": 99, "maxLevel": 115, "village": "home"}],
+    "troops": [{"name": "Barbarian", "level": 14, "maxLevel": 14, "village": "home"}],
+    "spells": [],
+}
+
+
+def test_player_page_without_search(client: TestClient, coc: FakeCoc) -> None:
+    html = client.get("/players").text
+    assert '<form class="search" method="get" action="/players">' in html
+    assert "Enter a player tag" in html
+    assert 'href="/players" aria-current="page"' in html
+    assert coc.asked == []                                   # no API call yet
+
+
+def test_player_page_shows_profile(client: TestClient, coc: FakeCoc) -> None:
+    coc.player = PLAYER
+    html = client.get("/players?tag=jq8or2j9").text          # lowercase + letter O
+
+    assert coc.asked == ["#JQ80R2J9"]
+    assert "<title>Prabesh12 · ClanPulse</title>" in html
+    assert "Co-Leader of Nepali Solo" in html
+    assert "TH17" in html and "1342" in html
+    assert "Barbarian King" in html and "99/115" in html
+    assert 'class="unit maxed"' in html                      # Barbarian 14/14
+    assert "<h2>Spells</h2>" not in html                     # empty list: no section
+    assert "war history" not in html                         # not one of our members
+
+
+def test_player_page_links_tracked_members(
+    client: TestClient, coc: FakeCoc, factory: sessionmaker[Session],
+) -> None:
+    with factory() as s:
+        s.add(Member(tag="#JQ80R2J9", name="Prabesh12", town_hall=17, role="coLeader",
+                     first_seen=T, last_seen=T))
+        s.commit()
+    coc.player = PLAYER
+    assert 'href="/members/JQ80R2J9"' in client.get("/players?tag=JQ80R2J9").text
+
+
+def test_player_page_invalid_tag(client: TestClient, coc: FakeCoc) -> None:
+    response = client.get("/players?tag=ABC")
+    assert response.status_code == 400
+    assert "#ABC is not a valid player tag" in response.text
+    assert 'value="ABC"' in response.text                    # what they typed stays in the box
+    assert coc.asked == []
+
+
+def test_player_page_api_errors(client: TestClient, coc: FakeCoc) -> None:
+    coc.error = NotFoundError(404, "notFound", "nope")
+    response = client.get("/players?tag=2PP")
+    assert response.status_code == 404
+    assert "No player with tag #2PP" in response.text
+
+    coc.error = InvalidIpError(403, "accessDenied.invalidIp", "IP 1.2.3.4 not allowed")
+    response = client.get("/players?tag=2PP")
+    assert response.status_code == 503
+    assert "1.2.3.4" not in response.text
+
+
+# ---------------------------------------------------------------- "last updated"
+
+@pytest.mark.parametrize(("seconds", "text"), [
+    (5, "just now"), (60 * 12, "12 min ago"), (3600 * 3, "3 h ago"),
+    (86400, "1 day ago"), (86400 * 9, "9 days ago"),
+])
+def test_ago(seconds: int, text: str) -> None:
+    now = datetime(2026, 12, 12, 12, 0)
+    assert web.ago(now - timedelta(seconds=seconds), now) == text
+
+
+def test_never_updated_when_no_poll_has_run(client: TestClient) -> None:
+    html = client.get("/wars").text
+    assert "Never updated" in html
+    assert 'class="updated stale"' in html
+
+
+def test_last_updated_from_newest_member_sync(
+    client: TestClient, factory: sessionmaker[Session], monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    polled = datetime(2026, 12, 12, 12, 0)
+    with factory() as s:
+        s.add(Member(tag="#A", name="a", town_hall=15, role="member", first_seen=T, last_seen=T))
+        s.add(Member(tag="#B", name="b", town_hall=15, role="member", first_seen=T, last_seen=polled))
+        s.commit()
+
+    monkeypatch.setattr(web, "utc_now", lambda: polled + timedelta(minutes=12))
+    html = client.get("/wars").text
+    assert "Updated 12 min ago" in html
+    assert 'class="updated"' in html                         # fresh: no warning
+
+    monkeypatch.setattr(web, "utc_now", lambda: polled + timedelta(hours=5))
+    assert 'class="updated stale"' in client.get("/wars").text
