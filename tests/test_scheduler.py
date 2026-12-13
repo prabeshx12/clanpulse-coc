@@ -7,7 +7,7 @@ import pytest
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session, sessionmaker
 
-from app.coc_client import CocApiError, InvalidIpError, MaintenanceError
+from app.coc_client import CocApiError, InvalidIpError, MaintenanceError, NotFoundError
 from app.db import init_db, make_engine, make_session_factory
 from app.models import Member
 from app.scheduler import build_scheduler, run_poll
@@ -36,6 +36,12 @@ class FakeSource:
         if self.error:
             raise self.error
         return self.war or {"state": "notInWar"}
+
+    def get_league_group(self, clan_tag: str) -> dict[str, Any]:
+        raise NotFoundError(404, "notFound", "not in CWL")      # like the real API
+
+    def get_cwl_war(self, war_tag: str) -> dict[str, Any]:
+        raise AssertionError("not in CWL, so no war should be fetched")
 
 
 def members_in_db(factory: sessionmaker[Session]) -> int:

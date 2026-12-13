@@ -86,6 +86,17 @@ def test_get_war_log_passes_after_cursor() -> None:
     assert seen[0].url.params["after"] == "eyJwb3MiOjV9"
 
 
+def test_cwl_endpoints_encode_tags() -> None:
+    handler, seen = sequence(httpx.Response(200, json={}), httpx.Response(200, json={}))
+
+    with make_client(handler) as coc:
+        coc.get_league_group("#YQPUY28V")
+        coc.get_cwl_war("#8LJQ2VQ0")
+
+    assert seen[0].url.raw_path == b"/v1/clans/%23YQPUY28V/currentwar/leaguegroup"
+    assert seen[1].url.raw_path == b"/v1/clanwarleagues/wars/%238LJQ2VQ0"
+
+
 # ---------------------------------------------------------------- error mapping
 
 @pytest.mark.parametrize(

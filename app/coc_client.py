@@ -188,6 +188,17 @@ class CocClient:
             params["after"] = after
         return self._get(f"/clans/{encode_tag(clan_tag)}/warlog", params=params or None)
 
+    def get_league_group(self, clan_tag: str) -> dict[str, Any]:
+        """This season's CWL group: the 8 clans and each round's war tags.
+
+        Raises NotFoundError when the clan isn't in CWL right now.
+        """
+        return self._get(f"/clans/{encode_tag(clan_tag)}/currentwar/leaguegroup")
+
+    def get_cwl_war(self, war_tag: str) -> dict[str, Any]:
+        """One CWL war by its war tag. Our clan may be on either side ("clan" or "opponent")."""
+        return self._get(f"/clanwarleagues/wars/{encode_tag(war_tag)}")
+
     def get_player(self, player_tag: str) -> dict[str, Any]:
         """Player profile: heroes, troops, achievements."""
         return self._get(f"/players/{encode_tag(player_tag)}")
