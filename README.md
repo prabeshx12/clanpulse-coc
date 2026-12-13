@@ -178,7 +178,7 @@ One focused task per day.
 - ✅ **Day 17:** Player lookup page (search by tag); polish: empty states, "last updated"
 
 ### Phase 5: CWL & Ship (Days 18–21)
-- ⬜ **Day 18:** CWL: `/currentwar/leaguegroup` + each `/clanwarleagues/wars/{warTag}`, stored with `is_cwl`
+- ✅ **Day 18:** CWL: `/currentwar/leaguegroup` + each `/clanwarleagues/wars/{warTag}`, stored with `is_cwl`
 - ⬜ **Day 19:** Small VPS + new API key locked to the server's IP
 - ⬜ **Day 20:** Deploy with systemd (or Docker), add HTTPS
 - ⬜ **Day 21:** Short project retrospective

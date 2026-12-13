@@ -106,8 +106,13 @@ def _upsert_attacks(session: Session, war: War, members: list[dict[str, Any]]) -
             attack.duration = a["duration"]
 
 
-def upsert_war(session: Session, data: dict[str, Any], now: datetime) -> War | None:
-    """Create or update the war from a /currentwar payload. Returns None if not in war."""
+def upsert_war(
+    session: Session, data: dict[str, Any], now: datetime, is_cwl: bool = False,
+) -> War | None:
+    """Create or update the war from a /currentwar payload. Returns None if not in war.
+
+    CWL wars use the same shape (see app/cwl.py), with is_cwl=True.
+    """
     if data.get("state") not in WAR_STATES:
         return None
 
@@ -133,6 +138,7 @@ def upsert_war(session: Session, data: dict[str, Any], now: datetime) -> War | N
     war.opponent_name = opponent["name"]
     war.team_size = data["teamSize"]
     war.attacks_per_member = data.get("attacksPerMember", 1)   # missing in CWL wars
+    war.is_cwl = is_cwl
     war.preparation_start_time = parse_coc_time(data["preparationStartTime"])
     war.end_time = end_time
     war.state = data["state"]
@@ -186,8 +192,11 @@ if __name__ == "__main__":
     engine = make_engine(settings.database_url)
     init_db(engine)
 
+    from app.cwl import collect_cwl
+
     with CocClient(settings.coc_api_key) as client, make_session_factory(engine)() as session:
         war = collect(client, session, settings.clan_tag)
+        cwl_wars = collect_cwl(client, session, settings.clan_tag)
         members = session.scalar(
             select(func.count()).select_from(Member).where(Member.in_clan.is_(True))
         )
@@ -201,3 +210,9 @@ if __name__ == "__main__":
                 for p in war.participants:
                     if p.missed_attacks:
                         print(f"  missed {p.missed_attacks}: {p.member.name}")
+        if cwl_wars:
+            print(f"CWL wars stored/updated: {len(cwl_wars)}")
+            for w in cwl_wars:
+                print(f"  {w}  {w.clan_stars}-{w.opponent_stars}  attacks: {len(w.attacks)}")
+        else:
+            print("Not in CWL right now.")
